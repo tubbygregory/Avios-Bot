@@ -2,7 +2,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { readFileSync, existsSync } = require('node:fs');
-const { resolve, extname } = require('node:path');
+const { resolve, extname, sep } = require('node:path');
 const { createHash } = require('node:crypto');
 const { chromium, firefox, webkit } = require('playwright');
 const axe = require('axe-core');
@@ -15,7 +15,7 @@ before(async () => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     const name = pathname.replace(/^\/Avios-Bot\//, '') || 'index.html';
     const file = resolve(root, name);
-    if (!pathname.startsWith('/Avios-Bot/') || !file.startsWith(root + '/') || !existsSync(file)) {
+    if (!pathname.startsWith('/Avios-Bot/') || !file.startsWith(root + sep) || !existsSync(file)) {
       res.writeHead(404).end(); return;
     }
     const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }[extname(file)];
@@ -327,6 +327,7 @@ test('Puter payload, bounded history and safe rendering work without automatic p
 
 test('Puter authentication errors, allowance limits, rate limits and invalid results release controls', async t => {
   const p = await open(t);
+  const question = 'Find the best Avios deal on headphones';
   for (const [error, expected] of [
     [{error:{code:'insufficient_funds',message:'billing limit'}}, /allowance or billing limit/],
     [{code:'rate_limit',message:'429'}, /limiting requests/],
@@ -335,8 +336,12 @@ test('Puter authentication errors, allowance limits, rate limits and invalid res
     [{message:'Network unavailable'}, /Network unavailable/]
   ]) {
     await p.evaluate(error => window.__error = error, error);
-    await ask(p); await idle(p);
-    assert.match(await p.locator('.answer-content').last().textContent(), expected);
+    await ask(p, question); await idle(p);
+    const notice = p.locator('.research-notice').last();
+    assert.equal(await notice.locator('.research-notice-title').textContent(), 'Search interrupted');
+    assert.equal(await notice.locator('.answer-profile').count(), 0);
+    assert.match(await notice.locator('.answer-content').textContent(), expected);
+    assert.equal(await p.locator('#chat-input').inputValue(), question);
     assert.equal(await p.locator('[data-mode="own"]').isEnabled(), true);
   }
   for (const answer of [{message:{content:''}}, {message:{content:[{text:{unexpected:'object'}}]}}, {unexpected:'object'}]) {
@@ -514,6 +519,8 @@ test('small iPhones show the introduction and example questions above the compos
     const dock = await p.locator('.composer-dock').boundingBox();
     assert.ok(intro.y >= 0 && intro.y + intro.height <= dock.y, `greeting clear at ${width}x${height}`);
     assert.ok(example.y >= 0 && example.y + example.height <= dock.y, `example clear at ${width}x${height}`);
+    assert.equal(await p.locator('.suggestions').evaluate(el => el.scrollWidth <= el.clientWidth), true,
+      `all example questions fit horizontally at ${width}x${height}`);
   }
 });
 
@@ -555,6 +562,7 @@ test('iOS visual viewport changes keep the composer above the keyboard and prese
     }
     window.visualViewport.dispatchEvent(new Event('resize'));
   });
+  await p.waitForFunction(() => document.documentElement.classList.contains('keyboard-open'));
   assert.equal(await p.locator('html').evaluate(e=>e.classList.contains('keyboard-open')),true);
   assert.equal(await p.locator('.hero').isVisible(),false);
   assert.equal(await p.locator('.suggestions').isVisible(),false);
@@ -571,6 +579,7 @@ test('iOS visual viewport changes keep the composer above the keyboard and prese
     }
     window.visualViewport.dispatchEvent(new Event('resize'));
   });
+  await p.waitForFunction(() => !document.documentElement.classList.contains('keyboard-open'));
   assert.equal(await p.locator('html').evaluate(e=>e.classList.contains('keyboard-open')),false);
   assert.equal(await p.locator('.hero').isVisible(),true);
   assert.equal(await p.locator('.suggestions').isVisible(),true);
@@ -1546,7 +1555,8 @@ test('all pages reference the current consent script and stylesheet revisions', 
   for (const path of ['', 'privacy.html','guides.html','about.html','avios-value.html','reward-stacking.html','hotel-comparisons.html','reward-checklist.html']) {
     if (path) await p.goto(origin+path);
     for (const file of ['consent.js','styles.css']) {
-      const hash=createHash('sha256').update(readFileSync(resolve(__dirname,'..',file))).digest('hex').slice(0,12);
+      const source = readFileSync(resolve(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
+      const hash = createHash('sha256').update(source).digest('hex').slice(0, 12);
       const selector=file.endsWith('.js')?'script[src*="consent.js"]':'link[rel="stylesheet"]';
       const url=new URL(await p.locator(selector).getAttribute(file.endsWith('.js')?'src':'href'),p.url());
       assert.equal(url.searchParams.get('v'),hash,file+' revision matches its current contents');

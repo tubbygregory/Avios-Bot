@@ -709,7 +709,7 @@ function renderAssistantText(text) {
   return html;
 }
 
-function addMessage(role, text, profileSnapshot = null) {
+function addMessage(role, text, profileSnapshot = null, noticeHeading = '') {
   document.getElementById('chat-intro').hidden = true;
   document.documentElement.classList.add('has-conversation');
   const row = document.createElement('div');
@@ -717,7 +717,16 @@ function addMessage(role, text, profileSnapshot = null) {
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
 
-  if (role === 'assistant') {
+  if (noticeHeading) {
+    row.classList.add('research-notice');
+    const heading = document.createElement('strong');
+    heading.className = 'research-notice-title';
+    heading.textContent = noticeHeading;
+    const content = document.createElement('div');
+    content.className = 'answer-content';
+    content.textContent = text;
+    bubble.append(heading, content);
+  } else if (role === 'assistant') {
     const profile = profileSnapshot || getProfile();
     const profileRow = document.createElement('div');
     profileRow.className = 'answer-profile';
@@ -827,8 +836,8 @@ function friendlyPuterError(error) {
   if (combined.includes('rate_limit') || combined.includes('rate limit') || combined.includes('too many requests') || combined.includes('429')) {
     return 'Puter is limiting requests. Wait a little before trying again, or switch to “Use your AI”.';
   }
-  if (message) return `Puter could not complete the search: ${message}`;
-  return 'Puter could not complete the search. Please try again.';
+  const detailText = message ? ` ${message}` : '';
+  return `Puter could not complete the search.${detailText} Try again or switch to “Use your AI”.`;
 }
 
 async function updateAuthUI() {
@@ -925,7 +934,7 @@ async function sendMessage(message) {
     // The SDK supports AbortSignal; stop its transport on a local timeout too.
     operation.abort();
     typing.remove();
-    addMessage('assistant', friendlyPuterError(error), profileSnapshot);
+    addMessage('assistant', friendlyPuterError(error), null, 'Search interrupted');
     if (!input.value) {
       input.value = cleaned;
       autoGrow();
@@ -1019,9 +1028,17 @@ function updateViewport() {
   // from pinch zoom, or hide reward controls while a native select is open.
   document.documentElement.classList.toggle('keyboard-open', inset > 120);
 }
-window.visualViewport?.addEventListener('resize', updateViewport);
-window.visualViewport?.addEventListener('scroll', updateViewport);
-window.addEventListener('resize', updateViewport);
+let viewportFrame = null;
+function scheduleViewportUpdate() {
+  if (viewportFrame !== null) return;
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = null;
+    updateViewport();
+  });
+}
+window.visualViewport?.addEventListener('resize', scheduleViewportUpdate);
+window.visualViewport?.addEventListener('scroll', scheduleViewportUpdate);
+window.addEventListener('resize', scheduleViewportUpdate);
 input.addEventListener('focus', updateViewport);
 input.addEventListener('blur', updateViewport);
 updateViewport();
@@ -1058,7 +1075,7 @@ authButton.addEventListener('click', async () => {
     await puter.auth.signIn({ attempt_temp_user_creation: true });
     await updateAuthUI();
   } catch (error) {
-    addMessage('assistant', friendlyPuterError(error));
+    addMessage('assistant', friendlyPuterError(error), null, 'Connection interrupted');
   }
 });
 
